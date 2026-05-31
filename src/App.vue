@@ -30,11 +30,11 @@ const newOrder = ref({
   price: null,
   status: 'قيد الانتظار',
   order_number: '',
-  received_at: '',
-  delivered_at: '',
-  month_name: ''
+  month_name: new Date().toLocaleDateString('ar-EG', {
+    month: 'long',
+    year: 'numeric'
+  })
 })
-
 const isLoggedIn = computed(() => currentUser.value)
 
 const isAdmin = computed(() =>
