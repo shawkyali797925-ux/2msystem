@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { createClient } from '@supabase/supabase-js'
 
 const SUPABASE_URL = 'https://vvqbdehfzdurqrsjycxe.supabase.co'
@@ -11,6 +11,16 @@ const supabase = createClient(
 )
 
 const orders = ref([])
+const reports = ref([])
+
+const currentUser = ref(null)
+
+const loginForm = ref({
+  username: '',
+  password: ''
+})
+
+const searchQuery = ref('')
 
 const newOrder = ref({
   name: '',
@@ -18,32 +28,107 @@ const newOrder = ref({
   device: '',
   issue: '',
   price: null,
-  status: 'قيد الانتظار'
+  status: 'قيد الانتظار',
+  order_number: '',
+  received_at: '',
+  delivered_at: '',
+  month_name: ''
 })
 
-const searchQuery = ref('')
+const isLoggedIn = computed(() => currentUser.value)
 
-// جلب البيانات
+const isAdmin = computed(() =>
+  currentUser.value?.role === 'admin'
+)
+
+const login = async () => {
+  const { data, error } = await supabase
+    .from('users')
+    .select('*')
+    .eq('username', loginForm.value.username)
+    .eq('password', loginForm.value.password)
+    .single()
+
+  if (error || !data) {
+    alert('بيانات الدخول غير صحيحة')
+    return
+  }
+
+  currentUser.value = data
+
+  localStorage.setItem(
+    'currentUser',
+    JSON.stringify(data)
+  )
+}
+
+const logout = () => {
+  currentUser.value = null
+
+  localStorage.removeItem(
+    'currentUser'
+  )
+}
+
+const getCurrentMonth = () => {
+  const date = new Date()
+
+  return `${date.getMonth() + 1}-${date.getFullYear()}`
+}
+
+const generateOrderNumber = () => {
+  return '2M-' + Date.now()
+}
+
 const fetchOrders = async () => {
   const { data, error } = await supabase
     .from('orders')
     .select('*')
-    .order('created_at', { ascending: false })
+    .order('created_at', {
+      ascending: false
+    })
 
   if (!error) {
     orders.value = data
   }
 }
 
-// إضافة جهاز
-const addOrder = async () => {
+const fetchReports = async () => {
   const { data, error } = await supabase
-    .from('orders')
-    .insert([newOrder.value])
-    .select()
+    .from('monthly_reports')
+    .select('*')
+    .order('created_at', {
+      ascending: false
+    })
+
+  if (!error) {
+    reports.value = data
+  }
+}
+
+const addOrder = async () => {
+  const now = new Date()
+
+  const orderData = {
+    ...newOrder.value,
+    order_number:
+      generateOrderNumber(),
+    received_at:
+      now.toLocaleString('ar-EG'),
+    month_name:
+      getCurrentMonth()
+  }
+
+  const { data, error } =
+    await supabase
+      .from('orders')
+      .insert([orderData])
+      .select()
 
   if (!error) {
     orders.value.unshift(data[0])
+
+    updateMonthlyReport()
 
     newOrder.value = {
       name: '',
@@ -51,48 +136,78 @@ const addOrder = async () => {
       device: '',
       issue: '',
       price: null,
-      status: 'قيد الانتظار'
+      status: 'قيد الانتظار',
+      order_number: '',
+      received_at: '',
+      delivered_at: '',
+      month_name: ''
     }
   }
 }
 
-// تحديث الحالة
-const updateStatus = async (id, newStatus) => {
-  const { error } = await supabase
-    .from('orders')
-    .update({ status: newStatus })
-    .eq('id', id)
+const updateStatus = async (
+  id,
+  newStatus
+) => {
+  let updateData = {
+    status: newStatus
+  }
+
+  if (
+    newStatus ===
+    'تم التسليم'
+  ) {
+    updateData.delivered_at =
+      new Date().toLocaleString(
+        'ar-EG'
+      )
+  }
+
+  const { error } =
+    await supabase
+      .from('orders')
+      .update(updateData)
+      .eq('id', id)
 
   if (!error) {
-    const index = orders.value.findIndex(
-      o => o.id === id
-    )
+    const index =
+      orders.value.findIndex(
+        o => o.id === id
+      )
 
     if (index !== -1) {
-      orders.value[index].status = newStatus
+      Object.assign(
+        orders.value[index],
+        updateData
+      )
     }
   }
 }
 
-// حذف سجل
-const deleteOrder = async (id) => {
-  if (!confirm('حذف السجل؟')) return
+const deleteOrder = async id => {
+  if (!confirm('حذف السجل؟'))
+    return
 
-  const { error } = await supabase
-    .from('orders')
-    .delete()
-    .eq('id', id)
+  const { error } =
+    await supabase
+      .from('orders')
+      .delete()
+      .eq('id', id)
 
   if (!error) {
-    orders.value = orders.value.filter(
-      o => o.id !== id
-    )
+    orders.value =
+      orders.value.filter(
+        o => o.id !== id
+      )
   }
 }
 
-// واتساب
-const sendWhatsApp = (order) => {
-  const phone = order.phone?.replace(/\D/g, '')
+const sendWhatsApp = order => {
+  const phone =
+    order.phone?.replace(
+      /\D/g,
+      ''
+    )
 
   const message = `
 📋 بيانات الصيانة
@@ -102,65 +217,68 @@ const sendWhatsApp = (order) => {
 🔧 العطل: ${order.issue}
 💰 التكلفة: ${order.price} ج.م
 📌 الحالة: ${order.status}
+
+رقم الأوردر:
+${order.order_number}
 `
 
   window.open(
-    `https://wa.me/2${phone}?text=${encodeURIComponent(message)}`,
+    `https://wa.me/2${phone}?text=${encodeURIComponent(
+      message
+    )}`,
     '_blank'
   )
 }
 
-// طباعة فاتورة
-const printReceipt = (order) => {
+const printReceipt = order => {
   const receipt = `
-<html dir="rtl">
-<head>
-<meta charset="UTF-8">
-<title>بون استلام</title>
+  <html dir="rtl">
+  <head>
+  <meta charset="UTF-8">
+  <title>بون استلام</title>
+  </head>
 
-<style>
-body{
-font-family:Arial;
-padding:20px;
-text-align:center;
-}
+  <body style="font-family:Arial;padding:20px;text-align:center">
 
-h2{
-margin-bottom:20px;
-}
+  <h2>2M STORE</h2>
 
-p{
-font-size:18px;
-margin:10px 0;
-}
-</style>
-</head>
+  <hr>
 
-<body>
+  <p>رقم الأوردر:
+  ${order.order_number}</p>
 
-<h2>2M STORE</h2>
+  <p>العميل:
+  ${order.name}</p>
 
-<hr>
+  <p>الهاتف:
+  ${order.phone}</p>
 
-<p>العميل: ${order.name}</p>
-<p>الموبايل: ${order.phone}</p>
-<p>الجهاز: ${order.device}</p>
-<p>العطل: ${order.issue}</p>
-<p>التكلفة: ${order.price} ج.م</p>
-<p>الحالة: ${order.status}</p>
+  <p>الجهاز:
+  ${order.device}</p>
 
-<hr>
+  <p>العطل:
+  ${order.issue}</p>
 
-<p>شكراً لتعاملكم معنا ❤️</p>
+  <p>التكلفة:
+  ${order.price} ج.م</p>
 
-</body>
-</html>
-`
+  <p>تاريخ الاستلام:
+  ${order.received_at}</p>
+
+  <hr>
+
+  <h4>
+  شكراً لتعاملكم معنا
+  </h4>
+
+  </body>
+  </html>
+  `
 
   const win = window.open(
     '',
     '',
-    'width=700,height=800'
+    'width=800,height=700'
   )
 
   win.document.write(receipt)
@@ -168,492 +286,819 @@ margin:10px 0;
   win.print()
 }
 
-// إحصائيات
-const totalEarnings = computed(() =>
-  orders.value.reduce(
-    (sum, o) =>
-      sum + (Number(o.price) || 0),
-    0
-  )
-)
+const updateMonthlyReport =
+  async () => {
+    const month =
+      getCurrentMonth()
 
-const pendingDevices = computed(() =>
-  orders.value.filter(
-    o => o.status !== 'تم التسليم'
-  ).length
-)
+    const monthOrders =
+      orders.value.filter(
+        o =>
+          o.month_name === month
+      )
 
-// بحث
-const filteredOrders = computed(() => {
-  if (!searchQuery.value) {
-    return orders.value
+    const totalSales =
+      monthOrders.reduce(
+        (sum, order) =>
+          sum +
+          (Number(
+            order.price
+          ) || 0),
+        0
+      )
+
+    const totalOrders =
+      monthOrders.length
+
+    const { data } =
+      await supabase
+        .from(
+          'monthly_reports'
+        )
+        .select('*')
+        .eq(
+          'month_name',
+          month
+        )
+        .single()
+
+    if (data) {
+      await supabase
+        .from(
+          'monthly_reports'
+        )
+        .update({
+          total_sales:
+            totalSales,
+          total_orders:
+            totalOrders
+        })
+        .eq('id', data.id)
+    } else {
+      await supabase
+        .from(
+          'monthly_reports'
+        )
+        .insert([
+          {
+            month_name:
+              month,
+            total_sales:
+              totalSales,
+            total_orders:
+              totalOrders
+          }
+        ])
+    }
+
+    fetchReports()
   }
 
-  const q = searchQuery.value.toLowerCase()
-
-  return orders.value.filter(order =>
-    order.name?.toLowerCase().includes(q) ||
-    order.device?.toLowerCase().includes(q)
+const totalEarnings =
+  computed(() =>
+    orders.value.reduce(
+      (sum, order) =>
+        sum +
+        (Number(
+          order.price
+        ) || 0),
+      0
+    )
   )
-})
+
+const pendingDevices =
+  computed(
+    () =>
+      orders.value.filter(
+        o =>
+          o.status !==
+          'تم التسليم'
+      ).length
+  )
+
+const filteredOrders =
+  computed(() => {
+    if (
+      !searchQuery.value
+    )
+      return orders.value
+
+    const q =
+      searchQuery.value.toLowerCase()
+
+    return orders.value.filter(
+      order =>
+        order.name
+          ?.toLowerCase()
+          .includes(q) ||
+        order.device
+          ?.toLowerCase()
+          .includes(q) ||
+        order.phone?.includes(
+          searchQuery.value
+        ) ||
+        order.order_number
+          ?.toLowerCase()
+          .includes(q)
+    )
+  })
 
 onMounted(() => {
   fetchOrders()
+  fetchReports()
+
+  const savedUser =
+    localStorage.getItem(
+      'currentUser'
+    )
+
+  if (savedUser) {
+    currentUser.value =
+      JSON.parse(savedUser)
+  }
 })
 </script>
-
 <template>
+
+  <!-- شاشة تسجيل الدخول -->
+
   <div
-    dir="rtl"
-    style="
-      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-      background: #0f172a;
-      color: white;
-      min-height: 100vh;
-      padding: 20px;
-    "
+    v-if="!isLoggedIn"
+    class="login-page"
   >
+    <div class="login-card">
 
-    <!-- الإحصائيات -->
-    <div
-      style="
-        display:grid;
-        grid-template-columns:repeat(auto-fit,minmax(200px,1fr));
-        gap:20px;
-        margin-bottom:30px;
-      "
-    >
-      <div
-        style="
-          background:linear-gradient(135deg,#0891b2,#0e7490);
-          padding:20px;
-          border-radius:15px;
-          text-align:center;
-        "
+      <h1>2M STORE</h1>
+
+      <p>
+        نظام إدارة الصيانة
+      </p>
+
+      <input
+        v-model="loginForm.username"
+        placeholder="اسم المستخدم"
+        class="input"
+      />
+
+      <input
+        v-model="loginForm.password"
+        type="password"
+        placeholder="كلمة المرور"
+        class="input"
+      />
+
+      <button
+        @click="login"
+        class="login-btn"
       >
-        <p style="margin:0;font-size:14px;opacity:.8;">
-          إجمالي الدخل
-        </p>
-
-        <h2 style="margin:10px 0 0 0;">
-          {{ totalEarnings }} ج.م
-        </h2>
-      </div>
-
-      <div
-        style="
-          background:#1e293b;
-          padding:20px;
-          border-radius:15px;
-          text-align:center;
-          border:1px solid #334155;
-        "
-      >
-        <p
-          style="
-            margin:0;
-            font-size:14px;
-            color:#94a3b8;
-          "
-        >
-          أجهزة في المحل
-        </p>
-
-        <h2
-          style="
-            margin:10px 0 0 0;
-            color:#fbbf24;
-          "
-        >
-          {{ pendingDevices }}
-        </h2>
-      </div>
-    </div>
-
-    <div
-      style="
-        display:grid;
-        grid-template-columns:1fr 2.5fr;
-        gap:30px;
-      "
-    >
-
-      <!-- تسجيل جهاز -->
-      <section
-        style="
-          background:#1e293b;
-          padding:25px;
-          border-radius:15px;
-          height:fit-content;
-        "
-      >
-        <h3
-          style="
-            margin-top:0;
-            color:#22d3ee;
-          "
-        >
-          ➕ تسجيل جهاز جديد
-        </h3>
-
-        <form @submit.prevent="addOrder">
-
-          <div style="margin-bottom:15px;">
-            <label
-              style="
-                display:block;
-                font-size:12px;
-                color:#94a3b8;
-                margin-bottom:5px;
-              "
-            >
-              اسم العميل
-            </label>
-
-            <input
-              v-model="newOrder.name"
-              type="text"
-              required
-              style="
-                width:100%;
-                padding:12px;
-                background:#0f172a;
-                border:1px solid #334155;
-                color:white;
-                border-radius:8px;
-              "
-            />
-          </div>
-
-          <div style="margin-bottom:15px;">
-            <label
-              style="
-                display:block;
-                font-size:12px;
-                color:#94a3b8;
-                margin-bottom:5px;
-              "
-            >
-              رقم الموبايل
-            </label>
-
-            <input
-              v-model="newOrder.phone"
-              type="tel"
-              required
-              placeholder="01xxxxxxxxx"
-              style="
-                width:100%;
-                padding:12px;
-                background:#0f172a;
-                border:1px solid #334155;
-                color:white;
-                border-radius:8px;
-              "
-            />
-          </div>
-
-          <div style="margin-bottom:15px;">
-            <label
-              style="
-                display:block;
-                font-size:12px;
-                color:#94a3b8;
-                margin-bottom:5px;
-              "
-            >
-              نوع الجهاز
-            </label>
-
-            <input
-              v-model="newOrder.device"
-              type="text"
-              required
-              style="
-                width:100%;
-                padding:12px;
-                background:#0f172a;
-                border:1px solid #334155;
-                color:white;
-                border-radius:8px;
-              "
-            />
-          </div>
-
-          <div style="margin-bottom:15px;">
-            <label
-              style="
-                display:block;
-                font-size:12px;
-                color:#94a3b8;
-                margin-bottom:5px;
-              "
-            >
-              العطل
-            </label>
-
-            <textarea
-              v-model="newOrder.issue"
-              rows="3"
-              required
-              style="
-                width:100%;
-                padding:12px;
-                background:#0f172a;
-                border:1px solid #334155;
-                color:white;
-                border-radius:8px;
-              "
-            ></textarea>
-          </div>
-
-          <div style="margin-bottom:15px;">
-            <label
-              style="
-                display:block;
-                font-size:12px;
-                color:#94a3b8;
-                margin-bottom:5px;
-              "
-            >
-              التكلفة المتوقعة
-            </label>
-
-            <input
-              v-model="newOrder.price"
-              type="number"
-              required
-              style="
-                width:100%;
-                padding:12px;
-                background:#0f172a;
-                border:1px solid #334155;
-                color:white;
-                border-radius:8px;
-              "
-            />
-          </div>
-
-          <button
-            type="submit"
-            style="
-              width:100%;
-              background:#06b6d4;
-              color:white;
-              padding:14px;
-              border:none;
-              border-radius:8px;
-              cursor:pointer;
-              font-weight:bold;
-              font-size:16px;
-            "
-          >
-            حفظ الجهاز في السيستم ✅
-          </button>
-
-        </form>
-      </section>
-
-      <!-- الجدول -->
-      <section
-        style="
-          background:#1e293b;
-          padding:25px;
-          border-radius:15px;
-        "
-      >
-
-        <h3 style="margin-top:0;">
-          سجل الصيانة والمبيعات
-        </h3>
-
-        <div style="margin-bottom:20px;">
-          <input
-            v-model="searchQuery"
-            type="text"
-            placeholder="🔍 ابحث باسم العميل أو نوع الجهاز"
-            style="
-              width:100%;
-              padding:12px;
-              background:#0f172a;
-              border:1px solid #334155;
-              color:white;
-              border-radius:8px;
-            "
-          />
-        </div>
-
-        <table
-          style="
-            width:100%;
-            border-collapse:collapse;
-          "
-        >
-          <thead>
-            <tr
-              style="
-                text-align:right;
-                color:#94a3b8;
-                border-bottom:1px solid #334155;
-              "
-            >
-              <th style="padding:15px 10px;">
-                العميل / الجهاز
-              </th>
-
-              <th style="padding:15px 10px;">
-                السعر
-              </th>
-
-              <th style="padding:15px 10px;">
-                الحالة
-              </th>
-
-              <th style="padding:15px 10px;">
-                الإجراءات
-              </th>
-            </tr>
-          </thead>
-
-          <tbody>
-            <tr
-              v-for="order in filteredOrders"
-              :key="order.id"
-              style="
-                border-bottom:1px solid #334155;
-              "
-            >
-              <td style="padding:15px 10px;">
-                <div style="font-weight:bold;">
-                  {{ order.name }}
-                </div>
-
-                <div
-                  style="
-                    font-size:12px;
-                    color:#64748b;
-                  "
-                >
-                  📱 {{ order.phone }}
-                </div>
-
-                <div
-                  style="
-                    font-size:12px;
-                    color:#64748b;
-                  "
-                >
-                  🎮 {{ order.device }}
-                </div>
-
-                <div
-                  style="
-                    font-size:12px;
-                    color:#94a3b8;
-                  "
-                >
-                  🔧 {{ order.issue }}
-                </div>
-              </td>
-
-              <td
-                style="
-                  padding:15px 10px;
-                  color:#22d3ee;
-                  font-weight:bold;
-                "
-              >
-                {{ order.price }} ج.م
-              </td>
-
-              <td style="padding:15px 10px;">
-                <select
-                  :value="order.status || 'قيد الانتظار'"
-                  @change="updateStatus(order.id, $event.target.value)"
-                  style="
-                    background:#0f172a;
-                    color:white;
-                    border:1px solid #334155;
-                    padding:5px;
-                    border-radius:5px;
-                    font-size:12px;
-                  "
-                >
-                  <option value="قيد الانتظار">
-                    ⏳ قيد الانتظار
-                  </option>
-
-                  <option value="جاري الإصلاح">
-                    🔧 جاري الإصلاح
-                  </option>
-
-                  <option value="تم التصليح">
-                    ✅ تم التصليح
-                  </option>
-
-                  <option value="تم التسليم">
-                    💰 تم التسليم
-                  </option>
-                </select>
-              </td>
-
-              <td
-                style="
-                  padding:15px 10px;
-                  text-align:center;
-                "
-              >
-                <button
-                  @click="sendWhatsApp(order)"
-                  style="
-                    background:#25D366;
-                    color:white;
-                    border:none;
-                    padding:8px 10px;
-                    border-radius:6px;
-                    cursor:pointer;
-                    margin-left:5px;
-                  "
-                >
-                  💬
-                </button>
-
-                <button
-                  @click="printReceipt(order)"
-                  style="
-                    background:#0ea5e9;
-                    color:white;
-                    border:none;
-                    padding:8px 10px;
-                    border-radius:6px;
-                    cursor:pointer;
-                    margin-left:5px;
-                  "
-                >
-                  🖨️
-                </button>
-
-                <button
-                  @click="deleteOrder(order.id)"
-                  style="
-                    background:#ef4444;
-                    color:white;
-                    border:none;
-                    padding:8px 10px;
-                    border-radius:6px;
-                    cursor:pointer;
-                  "
-                >
-                  🗑️
-                </button>
-              </td>
-
-            </tr>
-          </tbody>
-        </table>
-
-      </section>
+        تسجيل الدخول
+      </button>
 
     </div>
   </div>
+
+  <!-- التطبيق -->
+
+  <div
+    v-else
+    class="app"
+  >
+
+    <!-- Header -->
+
+    <div class="topbar">
+
+      <div>
+        <h2>
+          2M STORE
+        </h2>
+
+        <small>
+          مرحباً
+          {{ currentUser.username }}
+        </small>
+      </div>
+
+      <button
+        @click="logout"
+        class="danger-btn"
+      >
+        تسجيل الخروج
+      </button>
+
+    </div>
+
+    <!-- إحصائيات الأدمن -->
+
+    <div
+      v-if="isAdmin"
+      class="stats-grid"
+    >
+
+      <div class="stat-card income">
+
+        <span>
+          إجمالي الدخل
+        </span>
+
+        <h2>
+          {{ totalEarnings }}
+          ج.م
+        </h2>
+
+      </div>
+
+      <div class="stat-card devices">
+
+        <span>
+          أجهزة داخل المحل
+        </span>
+
+        <h2>
+          {{ pendingDevices }}
+        </h2>
+
+      </div>
+
+    </div>
+
+    <!-- المحتوى -->
+
+    <div class="content-grid">
+
+      <!-- إضافة جهاز -->
+
+      <section class="card">
+
+        <h3>
+          ➕ تسجيل جهاز
+        </h3>
+
+        <form
+          @submit.prevent="addOrder"
+        >
+
+          <input
+            v-model="newOrder.name"
+            placeholder="اسم العميل"
+            class="input"
+            required
+          />
+
+          <input
+            v-model="newOrder.phone"
+            placeholder="رقم الهاتف"
+            class="input"
+            required
+          />
+
+          <input
+            v-model="newOrder.device"
+            placeholder="نوع الجهاز"
+            class="input"
+            required
+          />
+
+          <textarea
+            v-model="newOrder.issue"
+            placeholder="وصف العطل"
+            class="input"
+            rows="4"
+            required
+          />
+
+          <input
+            v-model="newOrder.price"
+            type="number"
+            placeholder="التكلفة"
+            class="input"
+            required
+          />
+
+          <button
+            type="submit"
+            class="primary-btn"
+          >
+            حفظ الجهاز
+          </button>
+
+        </form>
+
+      </section>
+
+      <!-- الجدول -->
+
+      <section class="card">
+
+        <div class="table-header">
+
+          <h3>
+            سجل الأجهزة
+          </h3>
+
+          <input
+            v-model="searchQuery"
+            placeholder="بحث..."
+            class="search"
+          />
+
+        </div>
+
+        <div class="table-wrapper">
+
+          <table>
+
+            <thead>
+
+              <tr>
+
+                <th>
+                  العميل
+                </th>
+
+                <th>
+                  الجهاز
+                </th>
+
+                <th>
+                  السعر
+                </th>
+
+                <th>
+                  الحالة
+                </th>
+
+                <th>
+                  إجراءات
+                </th>
+
+              </tr>
+
+            </thead>
+
+            <tbody>
+
+              <tr
+                v-for="order in filteredOrders"
+                :key="order.id"
+              >
+
+                <td>
+
+                  <strong>
+                    {{ order.name }}
+                  </strong>
+
+                  <br>
+
+                  {{ order.phone }}
+
+                  <br>
+
+                  <small>
+                    #
+                    {{ order.order_number }}
+                  </small>
+
+                </td>
+
+                <td>
+
+                  {{ order.device }}
+
+                  <br>
+
+                  <small>
+                    {{ order.issue }}
+                  </small>
+
+                </td>
+
+                <td>
+
+                  {{ order.price }}
+                  ج.م
+
+                </td>
+
+                <td>
+
+                  <select
+                    :value="order.status"
+                    @change="updateStatus(
+                      order.id,
+                      $event.target.value
+                    )"
+                  >
+
+                    <option>
+                      قيد الانتظار
+                    </option>
+
+                    <option>
+                      جاري الإصلاح
+                    </option>
+
+                    <option>
+                      تم التصليح
+                    </option>
+
+                    <option>
+                      تم التسليم
+                    </option>
+
+                  </select>
+
+                </td>
+
+                <td class="actions">
+
+                  <button
+                    class="whatsapp-btn"
+                    @click="
+                    sendWhatsApp(order)
+                    "
+                  >
+                    💬
+                  </button>
+
+                  <button
+                    class="print-btn"
+                    @click="
+                    printReceipt(order)
+                    "
+                  >
+                    🖨️
+                  </button>
+
+                  <button
+                    class="delete-btn"
+                    @click="
+                    deleteOrder(order.id)
+                    "
+                  >
+                    🗑️
+                  </button>
+
+                </td>
+
+              </tr>
+
+            </tbody>
+
+          </table>
+
+        </div>
+
+      </section>
+
+    </div>
+
+    <!-- التقارير الشهرية -->
+
+    <section
+      v-if="isAdmin"
+      class="card"
+    >
+
+      <h3>
+        التقارير الشهرية
+      </h3>
+
+      <table>
+
+        <thead>
+
+          <tr>
+
+            <th>
+              الشهر
+            </th>
+
+            <th>
+              المبيعات
+            </th>
+
+            <th>
+              عدد الأجهزة
+            </th>
+
+          </tr>
+
+        </thead>
+
+        <tbody>
+
+          <tr
+            v-for="report in reports"
+            :key="report.id"
+          >
+
+            <td>
+              {{ report.month_name }}
+            </td>
+
+            <td>
+              {{ report.total_sales }}
+            </td>
+
+            <td>
+              {{ report.total_orders }}
+            </td>
+
+          </tr>
+
+        </tbody>
+
+      </table>
+
+    </section>
+
+  </div>
+
 </template>
+<style scoped>
+
+*{
+  margin:0;
+  padding:0;
+  box-sizing:border-box;
+}
+
+body{
+  font-family:'Segoe UI',sans-serif;
+}
+
+.app{
+  min-height:100vh;
+  background:#0f172a;
+  color:white;
+  padding:20px;
+}
+
+.login-page{
+  min-height:100vh;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  background:#0f172a;
+}
+
+.login-card{
+  width:100%;
+  max-width:400px;
+  background:#1e293b;
+  padding:30px;
+  border-radius:20px;
+  text-align:center;
+  box-shadow:0 10px 30px rgba(0,0,0,.3);
+}
+
+.login-card h1{
+  color:#38bdf8;
+  margin-bottom:10px;
+}
+
+.login-card p{
+  color:#94a3b8;
+  margin-bottom:20px;
+}
+
+.input{
+  width:100%;
+  padding:14px;
+  margin-bottom:12px;
+  border:none;
+  border-radius:10px;
+  background:#0f172a;
+  color:white;
+  outline:none;
+  border:1px solid #334155;
+}
+
+.input:focus{
+  border-color:#38bdf8;
+}
+
+.login-btn,
+.primary-btn{
+  width:100%;
+  padding:14px;
+  border:none;
+  border-radius:10px;
+  cursor:pointer;
+  background:#0ea5e9;
+  color:white;
+  font-weight:bold;
+  transition:.3s;
+}
+
+.login-btn:hover,
+.primary-btn:hover{
+  opacity:.9;
+}
+
+.topbar{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  margin-bottom:25px;
+}
+
+.topbar h2{
+  color:#38bdf8;
+}
+
+.danger-btn{
+  background:#ef4444;
+  border:none;
+  color:white;
+  padding:10px 15px;
+  border-radius:8px;
+  cursor:pointer;
+}
+
+.stats-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+  gap:15px;
+  margin-bottom:20px;
+}
+
+.stat-card{
+  padding:20px;
+  border-radius:15px;
+}
+
+.income{
+  background:linear-gradient(
+    135deg,
+    #0ea5e9,
+    #0284c7
+  );
+}
+
+.devices{
+  background:linear-gradient(
+    135deg,
+    #f59e0b,
+    #d97706
+  );
+}
+
+.stat-card span{
+  display:block;
+  opacity:.8;
+  margin-bottom:10px;
+}
+
+.content-grid{
+  display:grid;
+  grid-template-columns:350px 1fr;
+  gap:20px;
+}
+
+.card{
+  background:#1e293b;
+  padding:20px;
+  border-radius:18px;
+  box-shadow:
+  0 5px 15px rgba(0,0,0,.2);
+}
+
+.card h3{
+  margin-bottom:15px;
+  color:#38bdf8;
+}
+
+.search{
+  padding:12px;
+  border:none;
+  border-radius:10px;
+  background:#0f172a;
+  color:white;
+  border:1px solid #334155;
+  width:250px;
+}
+
+.table-header{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  margin-bottom:15px;
+}
+
+.table-wrapper{
+  overflow-x:auto;
+}
+
+table{
+  width:100%;
+  border-collapse:collapse;
+}
+
+th{
+  background:#0f172a;
+  color:#38bdf8;
+}
+
+th,
+td{
+  padding:12px;
+  text-align:right;
+  border-bottom:1px solid #334155;
+}
+
+select{
+  padding:8px;
+  background:#0f172a;
+  color:white;
+  border:1px solid #334155;
+  border-radius:8px;
+}
+
+.actions{
+  display:flex;
+  gap:5px;
+}
+
+.whatsapp-btn{
+  background:#25D366;
+  border:none;
+  color:white;
+  padding:8px 12px;
+  border-radius:8px;
+  cursor:pointer;
+}
+
+.print-btn{
+  background:#0ea5e9;
+  border:none;
+  color:white;
+  padding:8px 12px;
+  border-radius:8px;
+  cursor:pointer;
+}
+
+.delete-btn{
+  background:#ef4444;
+  border:none;
+  color:white;
+  padding:8px 12px;
+  border-radius:8px;
+  cursor:pointer;
+}
+
+.whatsapp-btn:hover,
+.print-btn:hover,
+.delete-btn:hover{
+  opacity:.85;
+}
+
+@media(max-width:900px){
+
+  .content-grid{
+    grid-template-columns:1fr;
+  }
+
+  .table-header{
+    flex-direction:column;
+    gap:10px;
+    align-items:stretch;
+  }
+
+  .search{
+    width:100%;
+  }
+
+  .topbar{
+    flex-direction:column;
+    gap:15px;
+    align-items:flex-start;
+  }
+
+}
+
+@media(max-width:600px){
+
+  .app{
+    padding:12px;
+  }
+
+  .card{
+    padding:15px;
+  }
+
+  th,
+  td{
+    padding:8px;
+    font-size:13px;
+  }
+
+  .actions{
+    flex-wrap:wrap;
+  }
+
+}
+
+</style>
